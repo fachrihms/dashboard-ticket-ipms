@@ -16,7 +16,7 @@ TEAM_MURNI = [
     'Fachri Hidayah Maliki Saddam', 'Adinda Kurnia Rifanti', 'Bagas Prasetio',
     'Gilang Rizky Ramadhan', 'Novi Dwi Mega Astuti', 'Maskharis',
     'Ramadhani Ari Putra', 'Alan Novariyanto', 'Afifah Nofa Kurnia Rahmadani',
-    'Gradien Pratama',
+    'Gradien Pratama', 'Yusup Maulana Hidayat',
 ]
 TEAM_COLOR_MAP = {
     "ACN": "violet",
@@ -222,13 +222,13 @@ if "Description" in df.columns:
 
 st.sidebar.title("🔎 Filter")
 
-# Date range filter (Ticket Created On)
-date_col = "Ticket Created On"
+# Date range filter (Task Assigned On)
+date_col = "Task Assigned On"
 if date_col in df.columns and df[date_col].notna().any():
     min_date = df[date_col].min().date()
     max_date = df[date_col].max().date()
     date_range = st.sidebar.date_input(
-        "Ticket Created On",
+        "Task Assigned On",
         value=(min_date, max_date),
         min_value=min_date,
         max_value=max_date,
@@ -350,7 +350,7 @@ if date_col in df.columns and df[date_col].notna().any():
     trend = df.copy()
     trend["Date"] = trend[date_col].dt.to_period("D").dt.to_timestamp()
     trend_counts = trend.groupby("Date").size().reset_index(name="Tickets")
-    fig = px.line(trend_counts, x="Date", y="Tickets", title="Volume Tiket per Hari (Ticket Created On)", markers=True)
+    fig = px.line(trend_counts, x="Date", y="Tickets", title="Volume Tiket per Hari (Task Assigned On)", markers=True)
     st.plotly_chart(fig, use_container_width=True)
 
 # ---------- Row: Total Tiket Aplikasi IPMS per Bulan ----------
