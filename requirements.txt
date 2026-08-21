@@ -1,0 +1,7 @@
+streamlit
+pandas>=2.3.3
+openpyxl
+xlrd>=2.0.1
+plotly
+scikit-learn
+requests
