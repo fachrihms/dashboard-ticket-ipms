@@ -56,21 +56,43 @@ def _ada_data(value):
     return value_str not in ["", "nan", "nat", "none", "null"]
 
 
-def compute_sla_status(row):
+def _ada_data_lewat(value, today):
+    """True if the cell has data AND, when that data parses as a date, the date
+    is today or in the past (a future date is just a countdown target, not yet triggered)."""
+    if not _ada_data(value):
+        return False
+    parsed = pd.to_datetime(value, errors="coerce")
+    if pd.notna(parsed):
+        return parsed.date() <= today
+    # Not a date-like value (e.g. plain text/flag) — count it as-is
+    return True
+
+
+def compute_sla_status(row, today=None):
     """Priority: Breach SLA > Eskalasi 3 > Eskalasi 2 > Eskalasi 1 > On Hold (Waiting) > Tidak Masuk Eskalasi.
-    - Breached: text column, breach if value == 'true' (case-insensitive)
-    - Escalation 1/2/3: breach if the cell has any data (not empty/NaN)
+    - Breached: text 'true' counts immediately; if the value is a date instead, it only
+      counts as a breach when that date is today or earlier (future date = not yet breached).
+    - Escalation 1/2/3: counts only if the cell has data AND (when date-like) the date is
+      today or earlier — a future escalation date is just a countdown, not yet triggered.
     - On Hold (Waiting): Waiting > 0 AND Status is currently an active waiting status
       (avoids counting tickets that only *historically* waited but are now closed/resolved)
     """
-    breached_clean = str(row.get("Breached", "")).strip().lower()
+    if today is None:
+        today = pd.Timestamp.now().date()
+
+    breached_raw = row.get("Breached")
+    breached_clean = str(breached_raw).strip().lower()
     if breached_clean == "true":
         return "Breach SLA"
-    if _ada_data(row.get("Escalation 3")):
+    if breached_clean not in ["true", "false", "", "nan", "nat", "none", "null"]:
+        # Breached holds something else — likely a date; apply the same past/today rule
+        if _ada_data_lewat(breached_raw, today):
+            return "Breach SLA"
+    if _ada_data_lewat(row.get("Escalation 3"), today):
         return "Masuk Eskalasi 3"
-    if _ada_data(row.get("Escalation 2")):
+    if _ada_data_lewat(row.get("Escalation 2"), today):
         return "Masuk Eskalasi 2"
-    if _ada_data(row.get("Escalation 1")):
+    if _ada_data_lewat(row.get("Escalation 1"), today):
         return "Masuk Eskalasi 1"
     waiting_clean = pd.to_numeric(row.get("Waiting"), errors="coerce")
     status_clean = str(row.get("Status", "")).strip().lower()
