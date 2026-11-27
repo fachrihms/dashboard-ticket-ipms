@@ -154,12 +154,17 @@ def get_stopwords_id():
         return None  # fall back to no custom stopwords if offline
 
 
-@st.cache_data
+@st.cache_data(max_entries=1, show_spinner=False)
 def categorize_tickets(descriptions: tuple):
     """Assign each description to a category using TF-IDF + cosine similarity
-    against seed keyword sentences. Cached on the exact set of descriptions."""
-    from sklearn.feature_extraction.text import TfidfVectorizer
-    from sklearn.metrics.pairwise import cosine_similarity
+    against seed keyword sentences. Cached on the exact set of descriptions.
+
+    Memory-light but result-identical to a full TfidfVectorizer(ngram_range=(1, 2))
+    fit: only n-grams that can appear in the seed sentences matter for the argmax
+    (the per-document L2 norm is a constant factor per row), so we count just those
+    instead of building a vocabulary of millions of bigrams."""
+    import numpy as np
+    from sklearn.feature_extraction.text import CountVectorizer
 
     texts = list(descriptions)
     stopwords_id = get_stopwords_id()
@@ -167,15 +172,28 @@ def categorize_tickets(descriptions: tuple):
     seed_sentences = [" ".join(v) for v in SEED_DICT.values()]
     cluster_names = list(SEED_DICT.keys())
 
-    vectorizer = TfidfVectorizer(stop_words=stopwords_id, ngram_range=(1, 2))
-    tfidf_matrix = vectorizer.fit_transform(texts)
-    seed_matrix = vectorizer.transform(seed_sentences)
+    analyzer = CountVectorizer(stop_words=stopwords_id, ngram_range=(1, 2)).build_analyzer()
+    candidates = sorted({t for s in seed_sentences for t in analyzer(s)})
 
-    scores = cosine_similarity(tfidf_matrix, seed_matrix)
-    assigned = [cluster_names[idx] for idx in scores.argmax(axis=1)]
-    return assigned
+    cv = CountVectorizer(stop_words=stopwords_id, ngram_range=(1, 2), vocabulary=candidates, dtype=np.float64)
+    X = cv.fit_transform(texts).tocsr()
+    S = cv.transform(seed_sentences).tocsr()
 
-@st.cache_data
+    n_docs = X.shape[0]
+    doc_freq = np.asarray((X > 0).sum(axis=0)).ravel()
+    idf = np.log((1 + n_docs) / (1 + doc_freq)) + 1.0
+    idf[doc_freq == 0] = 0.0  # term never seen in the corpus -> ignored, same as the full vectorizer
+
+    X = X.multiply(idf).tocsr()
+    S = S.multiply(idf).tocsr()
+    seed_norms = np.sqrt(np.asarray(S.multiply(S).sum(axis=1)).ravel())
+    seed_norms[seed_norms == 0] = 1.0
+    S = S.multiply(1.0 / seed_norms[:, None]).tocsr()
+
+    scores = (X @ S.T).toarray()
+    return [cluster_names[idx] for idx in scores.argmax(axis=1)]
+
+
 def load_one(file_bytes, file_name):
     df = pd.read_excel(file_bytes, sheet_name=0)
     df.columns = [str(c).strip() for c in df.columns]
@@ -186,7 +204,7 @@ def load_one(file_bytes, file_name):
     return df
 
 
-@st.cache_data
+@st.cache_data(max_entries=1, show_spinner="Membaca file Excel...")
 def load_and_combine(files_data):
     """files_data: list of (name, bytes) tuples — bytes so caching works reliably."""
     import io
@@ -344,7 +362,8 @@ with col2:
     if "Breached" in df.columns or escalation_cols or "Waiting" in df.columns:
         st.markdown("**SLA Status Summary**")
 
-        tmp = df.copy()
+        sla_cols = [c for c in ["Incident", "Breached", "Escalation 1", "Escalation 2", "Escalation 3", "Waiting", "Status"] if c in df.columns]
+        tmp = df[sla_cols].copy()  # only the columns the SLA logic needs, not all 55
         tmp["SLA_Status"] = tmp.apply(compute_sla_status, axis=1)
 
         sla_summary = (
@@ -981,7 +1000,13 @@ st.divider()
 # ---------- Data table ----------
 
 st.subheader("📋 Data Detail")
-st.dataframe(df, use_container_width=True, height=400)
 
-csv = df.to_csv(index=False).encode("utf-8")
-st.download_button("Download data terfilter (CSV)", csv, "filtered_tickets.csv", "text/csv")
+# Sending the whole table to the browser and building a CSV of every row on each rerun
+# is what exhausts memory on large files, so show a preview and build the CSV on demand.
+PREVIEW_ROWS = 2000
+st.caption(f"Menampilkan {min(len(df), PREVIEW_ROWS):,} dari {len(df):,} baris. Untuk data lengkap, siapkan file CSV di bawah.")
+st.dataframe(df.head(PREVIEW_ROWS), use_container_width=True, height=400)
+
+if st.checkbox("Siapkan file CSV data terfilter (semua baris)", key="prep_csv"):
+    csv = df.to_csv(index=False).encode("utf-8")
+    st.download_button("Download data terfilter (CSV)", csv, "filtered_tickets.csv", "text/csv")
